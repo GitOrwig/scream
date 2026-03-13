@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>SCREAM - Multiplayer Horror Game</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a0a0a;
+      color: #fff;
+      font-family: 'Courier New', monospace;
+      overflow: hidden;
+      height: 100vh;
+    }
+
+    /* MENU */
+    #menu {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      background: linear-gradient(180deg, #0a0000, #1a0000, #0a0a0a);
+    }
+    #menu h1 {
+      font-size: 72px;
+      color: #cc0000;
+      text-shadow: 0 0 30px #ff0000, 0 0 60px #880000;
+      letter-spacing: 16px;
+      margin-bottom: 8px;
+      animation: flicker 3s infinite;
+    }
+    #menu .subtitle {
+      color: #888;
+      font-size: 14px;
+      margin-bottom: 40px;
+      letter-spacing: 4px;
+    }
+    @keyframes flicker {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.95; }
+      52% { opacity: 0.4; }
+      54% { opacity: 0.95; }
+    }
+    .menu-input {
+      background: #1a1a1a;
+      border: 1px solid #333;
+      color: #fff;
+      padding: 12px 20px;
+      font-size: 16px;
+      font-family: 'Courier New', monospace;
+      margin: 6px;
+      width: 260px;
+      text-align: center;
+    }
+    .menu-input:focus { outline: none; border-color: #cc0000; }
+    .menu-input::placeholder { color: #555; }
+    .menu-btn {
+      background: #cc0000;
+      color: #fff;
+      border: none;
+      padding: 14px 36px;
+      font-size: 16px;
+      font-family: 'Courier New', monospace;
+      cursor: pointer;
+      margin: 6px;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      transition: all 0.2s;
+    }
+    .menu-btn:hover { background: #ff1111; box-shadow: 0 0 20px rgba(255,0,0,0.4); }
+    .menu-btn:disabled { background: #444; cursor: default; box-shadow: none; }
+    .menu-row { display: flex; gap: 10px; margin: 6px 0; }
+    .divider { color: #333; margin: 20px 0; font-size: 12px; letter-spacing: 6px; }
+    #menuError { color: #ff4444; margin-top: 12px; font-size: 13px; }
+
+    /* LOBBY */
+    #lobby {
+      display: none;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      height: 100vh;
+      background: linear-gradient(180deg, #0a0000, #1a0000, #0a0a0a);
+    }
+    #lobby h2 { color: #cc0000; font-size: 28px; letter-spacing: 6px; margin-bottom: 10px; }
+    .room-code {
+      font-size: 48px;
+      color: #fff;
+      letter-spacing: 12px;
+      background: #1a1a1a;
+      padding: 10px 30px;
+      border: 2px solid #cc0000;
+      margin: 10px 0 30px;
+    }
+    .player-slot {
+      background: #1a1a1a;
+      border: 1px solid #333;
+      padding: 16px 24px;
+      margin: 6px;
+      width: 320px;
+      text-align: center;
+    }
+    .player-slot .name { font-size: 16px; color: #ddd; }
+    .player-slot .role { font-size: 13px; color: #888; margin-top: 4px; }
+    .role-btn {
+      background: #222;
+      color: #aaa;
+      border: 1px solid #444;
+      padding: 10px 20px;
+      font-family: 'Courier New', monospace;
+      font-size: 14px;
+      cursor: pointer;
+      margin: 4px;
+      transition: all 0.2s;
+    }
+    .role-btn:hover { border-color: #cc0000; color: #fff; }
+    .role-btn.selected { background: #cc0000; color: #fff; border-color: #cc0000; }
+    .role-section { margin: 20px 0; }
+    .role-section label { display: block; color: #888; margin-bottom: 8px; font-size: 13px; letter-spacing: 2px; }
+    .waiting { color: #666; font-size: 13px; margin-top: 16px; animation: pulse 2s infinite; }
+    @keyframes pulse { 0%,100% { opacity: 0.5; } 50% { opacity: 1; } }
+
+    /* GAME HUD */
+    #gameCanvas { display: none; width: 100vw; height: 100vh; }
+    #hud {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0;
+      padding: 16px 24px;
+      pointer-events: none;
+      z-index: 100;
+    }
+    .hud-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+    }
+    .hud-role {
+      font-size: 18px;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+    }
+    .hud-role.ghostface { color: #cc0000; text-shadow: 0 0 10px #ff0000; }
+    .hud-role.victim { color: #4488ff; text-shadow: 0 0 10px #4488ff; }
+    .hud-tasks {
+      text-align: right;
+    }
+    .hud-tasks .task-title { color: #888; font-size: 12px; letter-spacing: 2px; margin-bottom: 6px; }
+    .task-item {
+      font-size: 13px;
+      color: #aaa;
+      margin: 3px 0;
+      transition: all 0.3s;
+    }
+    .task-item.done { color: #44aa44; text-decoration: line-through; }
+    .task-item.active { color: #ffcc00; }
+    #healthBar {
+      position: fixed;
+      bottom: 24px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 300px;
+      height: 6px;
+      background: #333;
+      z-index: 100;
+    }
+    #healthFill {
+      height: 100%;
+      width: 100%;
+      background: #cc0000;
+      transition: width 0.3s;
+    }
+    #healthLabel {
+      position: fixed;
+      bottom: 36px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 11px;
+      color: #888;
+      letter-spacing: 2px;
+      z-index: 100;
+    }
+    #taskProgress {
+      display: none;
+      position: fixed;
+      bottom: 60px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 200px;
+      height: 4px;
+      background: #333;
+      z-index: 100;
+    }
+    #taskProgressFill {
+      height: 100%;
+      width: 0%;
+      background: #ffcc00;
+      transition: width 0.1s;
+    }
+    #taskProgressLabel {
+      display: none;
+      position: fixed;
+      bottom: 70px;
+      left: 50%;
+      transform: translateX(-50%);
+      font-size: 12px;
+      color: #ffcc00;
+      z-index: 100;
+    }
+    #crosshair {
+      display: none;
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      width: 24px;
+      height: 24px;
+      z-index: 100;
+    }
+    #crosshair::before, #crosshair::after {
+      content: '';
+      position: absolute;
+      background: rgba(255,255,255,0.5);
+    }
+    #crosshair::before { width: 2px; height: 100%; left: 50%; transform: translateX(-50%); }
+    #crosshair::after { height: 2px; width: 100%; top: 50%; transform: translateY(-50%); }
+
+    #interactPrompt {
+      display: none;
+      position: fixed;
+      bottom: 100px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #ffcc00;
+      font-size: 14px;
+      z-index: 100;
+      text-shadow: 0 0 10px rgba(255,204,0,0.5);
+      letter-spacing: 2px;
+    }
+    #attackPrompt {
+      display: none;
+      position: fixed;
+      bottom: 100px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: #cc0000;
+      font-size: 14px;
+      z-index: 100;
+      text-shadow: 0 0 10px rgba(255,0,0,0.5);
+      letter-spacing: 2px;
+    }
+
+    /* Blood overlay for damage */
+    #bloodOverlay {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: radial-gradient(ellipse at center, transparent 30%, rgba(180,0,0,0.6) 100%);
+      pointer-events: none;
+      z-index: 99;
+      animation: bloodFade 0.6s forwards;
+    }
+    @keyframes bloodFade {
+      0% { opacity: 1; }
+      100% { opacity: 0; }
+    }
+
+    /* Game Over */
+    #gameOver {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      background: rgba(0,0,0,0.9);
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      z-index: 200;
+    }
+    #gameOver h1 {
+      font-size: 48px;
+      letter-spacing: 8px;
+      margin-bottom: 16px;
+    }
+    #gameOver .reason {
+      color: #999;
+      font-size: 16px;
+      margin-bottom: 30px;
+    }
+
+    /* Minimap */
+    #minimap {
+      position: fixed;
+      bottom: 60px;
+      right: 20px;
+      width: 140px;
+      height: 140px;
+      background: rgba(0,0,0,0.7);
+      border: 1px solid #333;
+      z-index: 100;
+    }
+    #minimapCanvas {
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Instructions overlay */
+    #instructions {
+      display: none;
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      background: rgba(0,0,0,0.85);
+      border: 1px solid #333;
+      padding: 30px 40px;
+      z-index: 150;
+      text-align: center;
+      max-width: 400px;
+    }
+    #instructions h3 { color: #cc0000; margin-bottom: 16px; letter-spacing: 4px; }
+    #instructions p { color: #aaa; font-size: 13px; line-height: 1.8; margin-bottom: 8px; }
+    #instructions .key { color: #fff; background: #333; padding: 2px 8px; }
+  </style>
+</head>
+<body>
+
+  <!-- MAIN MENU -->
+  <div id="menu">
+    <h1>SCREAM</h1>
+    <div class="subtitle">MULTIPLAYER HORROR</div>
+    <input type="text" id="playerName" class="menu-input" placeholder="Enter your name" maxlength="16">
+    <div style="height: 16px"></div>
+    <button class="menu-btn" id="createBtn" onclick="createRoom()">CREATE ROOM</button>
+    <div class="divider">- - - OR - - -</div>
+    <div class="menu-row">
+      <input type="text" id="roomCodeInput" class="menu-input" placeholder="Room Code" maxlength="4" style="width: 140px; text-transform: uppercase;">
+      <button class="menu-btn" id="joinBtn" onclick="joinRoom()">JOIN</button>
+    </div>
+    <div id="menuError"></div>
+  </div>
+
+  <!-- LOBBY -->
+  <div id="lobby">
+    <h2>GAME LOBBY</h2>
+    <div class="room-code" id="lobbyCode">----</div>
+    <div id="playerSlots"></div>
+    <div class="role-section">
+      <label>CHOOSE YOUR ROLE</label>
+      <div>
+        <button class="role-btn" id="roleGhostface" onclick="selectRole('ghostface')">GHOSTFACE</button>
+        <button class="role-btn" id="roleVictim" onclick="selectRole('victim')">VICTIM</button>
+      </div>
+    </div>
+    <button class="menu-btn" id="readyBtn" onclick="setReady()" disabled>READY</button>
+    <div class="waiting" id="lobbyStatus">Waiting for another player...</div>
+  </div>
+
+  <!-- GAME -->
+  <canvas id="gameCanvas"></canvas>
+  <div id="hud">
+    <div class="hud-top">
+      <div class="hud-role" id="hudRole"></div>
+      <div class="hud-tasks" id="hudTasks"></div>
+    </div>
+  </div>
+  <div id="healthBar"><div id="healthFill"></div></div>
+  <div id="healthLabel">HEALTH</div>
+  <div id="taskProgress"><div id="taskProgressFill"></div></div>
+  <div id="taskProgressLabel"></div>
+  <div id="crosshair"></div>
+  <div id="interactPrompt">[E] INTERACT</div>
+  <div id="attackPrompt">[CLICK] ATTACK</div>
+  <div id="bloodOverlay"></div>
+  <div id="minimap"><canvas id="minimapCanvas" width="140" height="140"></canvas></div>
+
+  <!-- INSTRUCTIONS -->
+  <div id="instructions">
+    <h3>CONTROLS</h3>
+    <p><span class="key">W A S D</span> - Move</p>
+    <p><span class="key">MOUSE</span> - Look around</p>
+    <p><span class="key">SHIFT</span> - Sprint</p>
+    <p id="roleInstructions"></p>
+    <p style="color: #666; margin-top: 12px;">Click to start</p>
+  </div>
+
+  <!-- GAME OVER -->
+  <div id="gameOver">
+    <h1 id="gameOverTitle">GAME OVER</h1>
+    <div class="reason" id="gameOverReason"></div>
+    <button class="menu-btn" onclick="location.reload()">PLAY AGAIN</button>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
