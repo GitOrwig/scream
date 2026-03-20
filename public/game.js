@@ -18,7 +18,7 @@ let attackCooldown = 0;
 let sprintStamina = 100;
 let sprinting = false;
 let startTime = 0;
-let opponentPos = { x: 30, y: 1.5, z: 30 };
+let opponentPos = { x: 14, y: 1.5, z: 14 };
 let opponentRot = 0;
 let opponentSprinting = false;
 
@@ -47,6 +47,13 @@ let footstepTime = 0;
 // ============================================================
 //  MENU & LOBBY
 // ============================================================
+
+document.getElementById('btn-solo').addEventListener('click', () => {
+  const name = document.getElementById('player-name').value.trim();
+  if (!name) { showError('Enter your name'); return; }
+  myName = name;
+  socket.emit('startBotGame', name);
+});
 
 document.getElementById('btn-create').addEventListener('click', () => {
   const name = document.getElementById('player-name').value.trim();
@@ -258,7 +265,7 @@ function initThree() {
 
   camera = new THREE.PerspectiveCamera(70, window.innerWidth / window.innerHeight, 0.1, 100);
   if (myRole === 'killer') {
-    camera.position.set(30, 1.5, 30);
+    camera.position.set(14, 1.5, 14);
   } else {
     camera.position.set(0, 1.5, 0);
   }

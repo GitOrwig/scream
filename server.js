@@ -19,7 +19,7 @@ function createLobby(code) {
     state: 'waiting', // waiting, playing, ended
     tasks: generateTasks(),
     completedTasks: [],
-    killerPos: { x: 30, y: 1.5, z: 30 },
+    killerPos: { x: 14, y: 1.5, z: 14 },
     victimPos: { x: 0, y: 1.5, z: 0 },
     killerRot: 0,
     victimRot: 0,
@@ -64,6 +64,27 @@ function generateLobbyCode() {
 io.on('connection', (socket) => {
   console.log(`Player connected: ${socket.id}`);
   let currentLobby = null;
+
+  socket.on('startBotGame', (playerName) => {
+    const code = generateLobbyCode();
+    lobbies[code] = createLobby(code);
+    lobbies[code].hasBot = true;
+    lobbies[code].players[socket.id] = {
+      name: playerName,
+      role: null,
+      ready: false,
+    };
+    lobbies[code].players['bot'] = {
+      name: 'BOT',
+      role: null,
+      ready: false,
+      isBot: true,
+    };
+    currentLobby = code;
+    socket.join(code);
+    socket.emit('lobbyCreated', { code, players: lobbies[code].players });
+    console.log(`Bot lobby ${code} created by ${playerName}`);
+  });
 
   socket.on('createLobby', (playerName) => {
     const code = generateLobbyCode();
@@ -117,6 +138,11 @@ io.on('connection', (socket) => {
       return;
     }
     lobby.players[socket.id].role = role;
+    // Bot auto-picks the other role
+    if (lobby.hasBot && lobby.players['bot']) {
+      lobby.players['bot'].role = role === 'killer' ? 'victim' : 'killer';
+      lobby.players['bot'].ready = true;
+    }
     io.to(currentLobby).emit('rolesUpdated', lobby.players);
   });
 
@@ -142,6 +168,11 @@ io.on('connection', (socket) => {
 
         // Start phone ringing events
         schedulePhoneRing(currentLobby);
+
+        // Start bot AI if this is a bot game
+        if (lobby.hasBot) {
+          startBotAI(currentLobby);
+        }
       }
     }
   });
@@ -234,8 +265,10 @@ io.on('connection', (socket) => {
       const playerName = lobby.players[socket.id]?.name || 'Unknown';
       delete lobby.players[socket.id];
 
-      if (Object.keys(lobby.players).length === 0) {
+      if (Object.keys(lobby.players).length === 0 ||
+          (lobby.hasBot && Object.keys(lobby.players).length === 1 && lobby.players['bot'])) {
         if (lobby.phoneTimer) clearTimeout(lobby.phoneTimer);
+        if (lobby.botInterval) clearInterval(lobby.botInterval);
         delete lobbies[currentLobby];
         console.log(`Lobby ${currentLobby} deleted (empty)`);
       } else {
@@ -251,6 +284,251 @@ io.on('connection', (socket) => {
     }
   });
 });
+
+// ============================================================
+//  BOT AI
+// ============================================================
+
+// Simplified collision walls (must match client-side)
+const botWalls = [
+  // Outer walls
+  { minX: -16, maxX: 16, minZ: -16.3, maxZ: -16 },
+  { minX: -16, maxX: 16, minZ: 16, maxZ: 16.3 },
+  { minX: -16.3, maxX: -16, minZ: -16, maxZ: 16 },
+  { minX: 16, maxX: 16.3, minZ: -16, maxZ: 16 },
+  // Interior walls
+  { minX: -12, maxX: -4, minZ: -8.15, maxZ: -7.85 },
+  { minX: 2, maxX: 8, minZ: -8.15, maxZ: -7.85 },
+  { minX: -3.15, maxX: -2.85, minZ: 2, maxZ: 12 },
+  { minX: -2, maxX: 8, minZ: 2.85, maxZ: 3.15 },
+  { minX: 4.85, maxX: 5.15, minZ: -16, maxZ: -6 },
+  { minX: 5.5, maxX: 14.5, minZ: -6.15, maxZ: -5.85 },
+  { minX: 1, maxX: 9, minZ: -2.15, maxZ: -1.85 },
+  { minX: 1.85, maxX: 2.15, minZ: -8, maxZ: -2 },
+  { minX: 7.85, maxX: 8.15, minZ: 2, maxZ: 10 },
+  { minX: 8, maxX: 16, minZ: 1.85, maxZ: 2.15 },
+  { minX: -1, maxX: 5, minZ: 5.85, maxZ: 6.15 },
+  { minX: -1.15, maxX: -0.85, minZ: 6, maxZ: 11 },
+];
+
+function botCheckCollision(x, z, radius) {
+  for (const w of botWalls) {
+    const closestX = Math.max(w.minX, Math.min(x, w.maxX));
+    const closestZ = Math.max(w.minZ, Math.min(z, w.maxZ));
+    const dx = x - closestX;
+    const dz = z - closestZ;
+    if (dx * dx + dz * dz < radius * radius) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function startBotAI(lobbyCode) {
+  const lobby = lobbies[lobbyCode];
+  if (!lobby) return;
+
+  const botRole = lobby.players['bot'].role;
+  let botPos = botRole === 'killer'
+    ? { x: 14, y: 1.5, z: 14 }
+    : { x: 0, y: 1.5, z: 0 };
+  let botRot = 0;
+  let currentTargetIdx = 0;
+  let wanderAngle = Math.random() * Math.PI * 2;
+  let stuckTimer = 0;
+  let lastPos = { x: botPos.x, z: botPos.z };
+  let attackTimer = 0;
+
+  const botInterval = setInterval(() => {
+    if (!lobbies[lobbyCode] || lobby.state !== 'playing') {
+      clearInterval(botInterval);
+      return;
+    }
+
+    const speed = 5.5 * 0.05; // speed * tick interval
+    const radius = 0.4;
+
+    if (botRole === 'killer') {
+      // --- KILLER BOT: chase the victim ---
+      const target = lobby.victimPos;
+      const dx = target.x - botPos.x;
+      const dz = target.z - botPos.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+
+      // Face the victim
+      botRot = Math.atan2(-dx, -dz);
+
+      let moveX, moveZ;
+      if (dist > 1.5) {
+        // Move toward victim
+        const nx = dx / dist;
+        const nz = dz / dist;
+        moveX = botPos.x + nx * speed;
+        moveZ = botPos.z + nz * speed;
+      } else {
+        moveX = botPos.x;
+        moveZ = botPos.z;
+      }
+
+      // Check if stuck
+      const movedDist = Math.sqrt(
+        (botPos.x - lastPos.x) ** 2 + (botPos.z - lastPos.z) ** 2
+      );
+      if (movedDist < 0.01 && dist > 2) {
+        stuckTimer++;
+        if (stuckTimer > 5) {
+          // Try to go around the wall
+          wanderAngle += 0.8;
+          moveX = botPos.x + Math.cos(wanderAngle) * speed * 2;
+          moveZ = botPos.z + Math.sin(wanderAngle) * speed * 2;
+          if (stuckTimer > 15) {
+            stuckTimer = 0;
+            wanderAngle = Math.random() * Math.PI * 2;
+          }
+        }
+      } else {
+        stuckTimer = 0;
+      }
+
+      lastPos = { x: botPos.x, z: botPos.z };
+
+      // Collision
+      if (!botCheckCollision(moveX, botPos.z, radius)) {
+        botPos.x = moveX;
+      }
+      if (!botCheckCollision(botPos.x, moveZ, radius)) {
+        botPos.z = moveZ;
+      }
+
+      // Update server state
+      lobby.killerPos = { x: botPos.x, y: 1.5, z: botPos.z };
+      lobby.killerRot = botRot;
+
+      // Attack if close
+      attackTimer -= 0.05;
+      if (dist < 3.0 && attackTimer <= 0) {
+        attackTimer = 1.5; // slightly slower than human
+        io.to(lobbyCode).emit('killerAttack', { position: lobby.killerPos });
+        lobby.victimHealth -= 34;
+        io.to(lobbyCode).emit('victimHit', { health: lobby.victimHealth });
+        if (lobby.victimHealth <= 0) {
+          lobby.state = 'ended';
+          io.to(lobbyCode).emit('gameOver', { winner: 'killer', reason: 'Ghostface killed the victim!' });
+          clearInterval(botInterval);
+          return;
+        }
+      }
+
+      // Broadcast bot movement to the human player
+      io.to(lobbyCode).emit('opponentMove', {
+        position: { x: botPos.x, y: 1.5, z: botPos.z },
+        rotation: botRot,
+        role: 'killer',
+        sprinting: false,
+      });
+
+    } else {
+      // --- VICTIM BOT: complete tasks ---
+      const incompleteTasks = lobby.tasks.filter(
+        (t) => !lobby.completedTasks.includes(t.id)
+      );
+
+      if (incompleteTasks.length === 0) {
+        clearInterval(botInterval);
+        return;
+      }
+
+      // Pick nearest uncomplete task
+      let bestTask = incompleteTasks[0];
+      let bestDist = Infinity;
+      for (const task of incompleteTasks) {
+        const dx = task.location.x - botPos.x;
+        const dz = task.location.z - botPos.z;
+        const d = Math.sqrt(dx * dx + dz * dz);
+        if (d < bestDist) {
+          bestDist = d;
+          bestTask = task;
+        }
+      }
+
+      const target = bestTask.location;
+      const dx = target.x - botPos.x;
+      const dz = target.z - botPos.z;
+      const dist = Math.sqrt(dx * dx + dz * dz);
+
+      botRot = Math.atan2(-dx, -dz);
+
+      let moveX = botPos.x;
+      let moveZ = botPos.z;
+
+      if (dist > 1.0) {
+        const nx = dx / dist;
+        const nz = dz / dist;
+        moveX = botPos.x + nx * speed;
+        moveZ = botPos.z + nz * speed;
+      }
+
+      // Stuck detection
+      const movedDist = Math.sqrt(
+        (botPos.x - lastPos.x) ** 2 + (botPos.z - lastPos.z) ** 2
+      );
+      if (movedDist < 0.01 && dist > 1.5) {
+        stuckTimer++;
+        if (stuckTimer > 5) {
+          wanderAngle += 0.8;
+          moveX = botPos.x + Math.cos(wanderAngle) * speed * 2;
+          moveZ = botPos.z + Math.sin(wanderAngle) * speed * 2;
+          if (stuckTimer > 15) {
+            stuckTimer = 0;
+            wanderAngle = Math.random() * Math.PI * 2;
+          }
+        }
+      } else {
+        stuckTimer = 0;
+      }
+
+      lastPos = { x: botPos.x, z: botPos.z };
+
+      if (!botCheckCollision(moveX, botPos.z, radius)) {
+        botPos.x = moveX;
+      }
+      if (!botCheckCollision(botPos.x, moveZ, radius)) {
+        botPos.z = moveZ;
+      }
+
+      // Update server state
+      lobby.victimPos = { x: botPos.x, y: 1.5, z: botPos.z };
+      lobby.victimRot = botRot;
+
+      // Complete task if close enough
+      if (dist < 3.5 && !lobby.completedTasks.includes(bestTask.id)) {
+        lobby.completedTasks.push(bestTask.id);
+        io.to(lobbyCode).emit('taskCompleted', {
+          taskId: bestTask.id,
+          completedCount: lobby.completedTasks.length,
+          totalTasks: lobby.tasks.length,
+        });
+        if (lobby.completedTasks.length >= lobby.tasks.length) {
+          lobby.state = 'ended';
+          io.to(lobbyCode).emit('gameOver', { winner: 'victim', reason: 'The victim completed all tasks and escaped!' });
+          clearInterval(botInterval);
+          return;
+        }
+      }
+
+      // Broadcast bot movement
+      io.to(lobbyCode).emit('opponentMove', {
+        position: { x: botPos.x, y: 1.5, z: botPos.z },
+        rotation: botRot,
+        role: 'victim',
+        sprinting: false,
+      });
+    }
+  }, 50); // 20 ticks/sec
+
+  // Store interval so we can clean up
+  lobby.botInterval = botInterval;
+}
 
 function schedulePhoneRing(lobbyCode) {
   const delay = 20000 + Math.random() * 40000; // 20-60 seconds
